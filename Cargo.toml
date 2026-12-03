@@ -2,6 +2,7 @@
 name = "spaceball-rs"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 [dependencies]
 # deku = "0.20.3"
