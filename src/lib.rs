@@ -1,6 +1,8 @@
 mod spaceball;
 mod spaceorb;
 mod input_mode;
+#[cfg(feature = "hid")]
+mod orbotron;
 
 pub use spaceball::{
     Spaceball, SpaceballBallEvent, SpaceballKeyEvent, SpaceballPacket,
@@ -8,6 +10,8 @@ pub use spaceball::{
 pub use spaceorb::{
     SpaceOrb, SpaceOrbBallEvent, SpaceOrbKeyEvent, SpaceOrbPacket,
 };
+#[cfg(feature = "hid")]
+pub use orbotron::{Orbotron, OrbotronInfo, OrbotronKeyEvent, OrbotronReport};
 
 use std::io;
 
@@ -17,6 +21,8 @@ use std::io;
 pub enum Error {
     Serial(serialport::Error),
     Io(io::Error),
+    #[cfg(feature = "hid")]
+    Hid(hidapi::HidError),
     NoDeviceFound,
 }
 
@@ -25,6 +31,8 @@ impl std::fmt::Display for Error {
         match self {
             Error::Serial(e) => write!(f, "serial port error: {e}"),
             Error::Io(e) => write!(f, "I/O error: {e}"),
+            #[cfg(feature = "hid")]
+            Error::Hid(e) => write!(f, "HID error: {e}"),
             Error::NoDeviceFound => write!(f, "no supported 6DOF device found"),
         }
     }
@@ -35,6 +43,8 @@ impl std::error::Error for Error {
         match self {
             Error::Serial(e) => Some(e),
             Error::Io(e) => Some(e),
+            #[cfg(feature = "hid")]
+            Error::Hid(e) => Some(e),
             Error::NoDeviceFound => None,
         }
     }
@@ -46,6 +56,11 @@ impl From<serialport::Error> for Error {
 
 impl From<io::Error> for Error {
     fn from(e: io::Error) -> Self { Error::Io(e) }
+}
+
+#[cfg(feature = "hid")]
+impl From<hidapi::HidError> for Error {
+    fn from(e: hidapi::HidError) -> Self { Error::Hid(e) }
 }
 
 // ── Shared types ─────────────────────────────────────────────────────────────
@@ -182,6 +197,68 @@ pub fn first() -> Result<Box<dyn SixDofDevice>, Error> {
         .into_iter()
         .find_map(|info| probe(&info.port_name).ok())
         .ok_or(Error::NoDeviceFound)
+}
+
+// ── Device listing ────────────────────────────────────────────────────────────
+
+/// One connected 6DOF device, found by [`list_devices`]. Not open yet: call
+/// [`DeviceInfo::open`] to use it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeviceInfo {
+    /// Spaceball on a serial port.
+    Spaceball { port: String },
+    /// SpaceOrb 360 on a serial port.
+    SpaceOrb { port: String },
+    /// SpaceOrb 360 through an Orbotron 9001 USB adapter.
+    #[cfg(feature = "hid")]
+    Orbotron(OrbotronInfo),
+}
+
+impl DeviceInfo {
+    /// One-line description for a device menu, e.g. `"SpaceOrb on /dev/cu.usbserial-1"`.
+    pub fn label(&self) -> String {
+        match self {
+            DeviceInfo::Spaceball { port } => format!("Spaceball on {port}"),
+            DeviceInfo::SpaceOrb { port } => format!("SpaceOrb on {port}"),
+            #[cfg(feature = "hid")]
+            DeviceInfo::Orbotron(info) => match &info.serial_number {
+                Some(sn) => format!("SpaceOrb via Orbotron (USB, {sn})"),
+                None => "SpaceOrb via Orbotron (USB)".to_string(),
+            },
+        }
+    }
+
+    /// Open the device.
+    pub fn open(&self) -> Result<Box<dyn SixDofDevice>, Error> {
+        Ok(match self {
+            DeviceInfo::Spaceball { port } => Box::new(Spaceball::open(port)?),
+            DeviceInfo::SpaceOrb { port } => Box::new(SpaceOrb::open(port)?),
+            #[cfg(feature = "hid")]
+            DeviceInfo::Orbotron(info) => Box::new(Orbotron::open(&info.path)?),
+        })
+    }
+}
+
+/// Find every connected 6DOF device: serial Spaceballs and SpaceOrbs, and,
+/// with the `hid` feature, Orbotron USB adapters.
+///
+/// Serial ports are probed, so this can take some seconds. The devices are
+/// closed again after the probe.
+pub fn list_devices() -> Vec<DeviceInfo> {
+    let mut out = Vec::new();
+    #[cfg(feature = "hid")]
+    if let Ok(orbs) = Orbotron::list() {
+        out.extend(orbs.into_iter().map(DeviceInfo::Orbotron));
+    }
+    for info in candidate_ports() {
+        let port = info.port_name;
+        if SpaceOrb::probe(&port).is_ok() {
+            out.push(DeviceInfo::SpaceOrb { port });
+        } else if Spaceball::probe(&port).is_ok() {
+            out.push(DeviceInfo::Spaceball { port });
+        }
+    }
+    out
 }
 
 #[cfg(test)]

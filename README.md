@@ -33,6 +33,8 @@
 - **Normalized motion** — both devices output `NormalizedMotion { translation: [f32;3], rotation: [f32;3] }` in `[-1.0, 1.0]` per second, regardless of device-specific encoding differences
 - **Raw packet access** — `packets_with_bytes()` on both `Spaceball` and `SpaceOrb` exposes decoded packets alongside original wire bytes for diagnostics
 - **`InputMode` scaling** — `process(&motion, &mode)` applies `ObjectManipulation` or `CameraControl` sensitivity presets to produce ready-to-integrate `ScaledMotion`
+- **Orbotron 9001 USB adapter** (optional `hid` feature) — a SpaceOrb 360 behind an Orbotron 9001 shows up as a USB HID joystick; `Orbotron` reads it and gives the same `NormalizedMotion` as the serial SpaceOrb
+- **Device listing** — `list_devices()` returns every serial device and (with `hid`) every Orbotron as `DeviceInfo` values with a menu label and an `open()` method
 - **`sbprobe` utility** — `list` scans ports and identifies devices; `watch` prints a timestamped line on every connect/disconnect
 
 ---
@@ -61,6 +63,13 @@ Or via git:
 ```toml
 [dependencies]
 spaceball-rs = { git = "https://github.com/PeteRichardson/spaceball-rs.git" }
+```
+
+To use a SpaceOrb through an Orbotron 9001 USB adapter, enable the `hid` feature (adds the `hidapi` dependency):
+
+```toml
+[dependencies]
+spaceball-rs = { path = "../spaceball-rs", features = ["hid"] }
 ```
 
 ### Build from source
@@ -119,6 +128,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `spaceball_rs::find()` | Scan all USB-serial ports and return every recognized device |
 | `Spaceball::probe(path)` | Open `path` and confirm a Spaceball is attached |
 | `SpaceOrb::probe(path)` | Open `path` and confirm a SpaceOrb 360 is attached |
+| `spaceball_rs::list_devices()` | Every connected device as a `DeviceInfo` (serial, plus Orbotron with `hid`); call `.label()` for a menu line and `.open()` to use it |
+| `Orbotron::list()` / `Orbotron::first()` | (`hid` feature) Find Orbotron 9001 adapters on USB |
+
+The serial functions (`probe`, `first`, `find`) do not look at USB HID devices. Use `list_devices()` to see both kinds.
+
+### Orbotron 9001 (`hid` feature)
+
+The Orbotron sends a HID report only when a value changes. `Orbotron::events()` sends the last motion again every 16 ms while no new report comes, so a held deflection keeps moving the caller, the same as the serial SpaceOrb. The axes are mapped to the frame of the serial devices (+x right, +y up, +z away from the user; a clockwise twist seen from the top is +y rotation). On macOS the device is opened in shared mode: the Orbotron also has a keyboard interface, and macOS does not let an app take exclusive control of a keyboard.
 
 ### `SixDofDevice` trait
 
@@ -228,19 +245,16 @@ cargo run --example cube /dev/cu.usbserial-0001
 
 Rotate and translate a 3D cube in real time. Press button 1 to reset the view.
 
-### `asteroids3d` — Asteroids game with Bevy
+### Asteroids 3D
 
-```sh
-cargo run --example asteroids3d
-cargo run --example asteroids3d /dev/cu.usbserial-0001
-```
+The Bevy Asteroids game that was the `asteroids3d` example is now its own project, `asteroids3d`, next to this repository. It has an in-game menu to select a serial Spaceball/SpaceOrb or an Orbotron.
 
 ---
 
 ## Known Limitations
 
 - **macOS only tested in practice** — `candidate_ports()` filters `/dev/tty.*` (macOS dial-in ports that block on DCD) and keeps `/dev/cu.*` and Linux `ttyUSB*`/`ttyACM*`. Untested on Windows; the `serialport` crate supports Windows but no CI validates it.
-- **USB-serial adapters only** — the library skips Bluetooth, PCI, and unknown port types when auto-scanning. Devices must be connected via a USB-to-serial adapter.
+- **Serial devices need USB-serial adapters** — the library skips Bluetooth, PCI, and unknown port types when auto-scanning. Devices must be connected via a USB-to-serial adapter.
 - **Some adapters ignore RTS/DTR** — `open()` asserts RTS (and DTR for SpaceOrb, which uses these lines as power rails). Adapters that return `EINVAL` for modem control are handled gracefully, but behavior depends on the adapter.
 - **No crates.io release** — install from git or a local path; see [Installation](#installation).
 
